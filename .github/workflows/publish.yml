@@ -39,7 +39,7 @@ jobs:
         run: |
           mkdir previous
           if [ "$(gh release list --limit 1 --json tagName --jq length)" != 0 ]; then
-            gh release download --dir previous
+            gh release download --pattern '*' --dir previous
           fi
       - name: Check and pack
         id: pack
