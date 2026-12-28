@@ -1,0 +1,60 @@
+name: Publish
+# Checks the features and publishes the good ones. Everblock reads index.json from the newest release.
+on:
+  push:
+    branches: [main]
+    paths: ['features/**', build.py, '.github/workflows/publish.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-${{ github.ref }}
+
+jobs:
+  check:
+    name: Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: python3 build.py out
+
+  publish:
+    name: Publish
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Get the last release
+        run: |
+          mkdir previous
+          if [ "$(gh release list --limit 1 --json tagName --jq length)" != 0 ]; then
+            gh release download --dir previous
+          fi
+      - name: Check and pack
+        id: pack
+        run: |
+          # 2: a feature was held back. The others are still published, and this run is marked as failed at the end.
+          code=0
+          python3 build.py out --previous previous \
+            --url "https://github.com/$GH_REPO/releases/download/$GITHUB_RUN_NUMBER" || code=$?
+          [ "$code" = 0 ] || [ "$code" = 2 ] || exit "$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Publish
+        run: |
+          gh release create "$GITHUB_RUN_NUMBER" out/* --target "$GITHUB_SHA" --title "Features $GITHUB_RUN_NUMBER" \
+            --notes "$(jq -r '.features[] | "- **\(.name)** by \(.creator), Minecraft \(.minecraft | join(", ")): \(.description)"' out/index.json)"
+      - name: Was a feature held back?
+        env:
+          CODE: ${{ steps.pack.outputs.code }}
+        run: exit "$CODE"
